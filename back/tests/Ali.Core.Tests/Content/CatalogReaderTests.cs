@@ -39,6 +39,15 @@ public class CatalogReaderTests : IDisposable
         Assert.Empty(catalog.Warnings);
     }
 
+    [Fact]
+    public void Read_SelfReferencingYamlKey_DoesNotCrash()
+    {
+        // GHSA-r5w3-c3gf-w53h: with YamlDotNet before 18.1.2 this small block overflowed the stack and killed the process.
+        folder.Write("p.md", "---\n? &a [*a]\n: x\n---\n");
+
+        Assert.Single(Read().Pieces);
+    }
+
     // ---------- CA-1: recorrido ----------
 
     [Fact]
