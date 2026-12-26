@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -175,8 +176,9 @@ public class McpServerProcessTests : IDisposable
         }
 
         using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var error = process.StandardError.ReadToEndAsync(timeout.Token);
+        var replies = new StringBuilder();
 
         if (stdin is not null)
         {
@@ -186,13 +188,21 @@ public class McpServerProcessTests : IDisposable
                 await process.StandardInput.FlushAsync();
             }
 
-            // Give the server time to answer before closing its input, which makes it stop.
-            await Task.Delay(TimeSpan.FromSeconds(3));
+            // Closing the input stops the server, so first wait for one line per request (messages with an id).
+            for (var pending = stdin.Count(line => line.Contains("\"id\"", StringComparison.Ordinal)); pending > 0; pending--)
+            {
+                if (await process.StandardOutput.ReadLineAsync(timeout.Token) is not { } reply)
+                {
+                    break;
+                }
+
+                replies.AppendLine(reply);
+            }
         }
 
         process.StandardInput.Close();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        replies.Append(await process.StandardOutput.ReadToEndAsync(timeout.Token));
         await process.WaitForExitAsync(timeout.Token);
-        return new RawRun(process.ExitCode, await output, await error);
+        return new RawRun(process.ExitCode, replies.ToString(), await error);
     }
 }
